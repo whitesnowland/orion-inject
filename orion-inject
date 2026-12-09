@@ -1,0 +1,83 @@
+#!/usr/bin/env zsh
+set -euo pipefail
+
+usage() {
+  cat <<'HELP'
+Usage: orion-inject [OPTIONS] <domain-or-url>
+
+Injects a domain or URL into the first blank tab of Orion's front window.
+
+Options:
+  --strict    Fail with an error if no blank tab is found (do not open a new tab)
+  -h, --help  Show this help message and exit
+
+Examples:
+  orion-inject example.com
+  orion-inject https://example.com
+  orion-inject --strict example.com
+HELP
+}
+
+STRICT=false
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --strict)
+      STRICT=true
+      shift
+      ;;
+    -*)
+      echo "Error: Unknown option: $1" >&2
+      usage >&2
+      exit 1
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+if [[ -z "${1:-}" ]]; then
+  echo "Error: Missing <domain-or-url>." >&2
+  usage >&2
+  exit 1
+fi
+
+TARGET_URL="$1"
+if [[ "$TARGET_URL" != http://* && "$TARGET_URL" != https://* ]]; then
+  TARGET_URL="https://$TARGET_URL"
+fi
+
+osascript - "$TARGET_URL" "$STRICT" <<'APPLESCRIPT'
+on run argv
+  set targetURL to item 1 of argv
+  set isStrict to (item 2 of argv) is "true"
+
+  tell application "Orion"
+    if (count of windows) is 0 then
+      if isStrict then error "No open Orion window found."
+      make new document with properties {URL:targetURL}
+      return "Created new window with " & targetURL
+    end if
+
+    repeat with t in tabs of front window
+      set u to URL of t
+      if u is missing value or u is "" or u is "about:blank" or (u as text) starts with "orion://" then
+        set URL of t to targetURL
+        return "Injected into first blank tab: " & targetURL
+      end if
+    end repeat
+
+    if isStrict then
+      error "No blank tab found in the front window."
+    end if
+
+    make new tab at end of tabs of front window with properties {URL:targetURL}
+    return "No blank tab found; opened new tab: " & targetURL
+  end tell
+end run
+APPLESCRIPT
